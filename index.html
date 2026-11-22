@@ -1074,9 +1074,11 @@
                         <label><input type="checkbox" id="rd-cpam" checked> CPA markers</label>
                         <label><input type="checkbox" id="rd-risk" checked> Risk colours</label>
                         <label><input type="checkbox" id="rd-trk" checked> Tracking symbols</label>
+                        <label title="Drag a target on the radar to move it. Switch off to scroll the page with a finger that starts on the radar."><input type="checkbox" id="rd-drag" checked> Drag ships</label>
                         <button type="button" id="rd-track" title="Acquire or release the selected target">Acquire selected</button></div>
                     <canvas id="radar" aria-label="Radar display of own ship and targets. Click a target to select it." style="width:100%;aspect-ratio:1;max-height:340px;display:block;border-radius:8px;cursor:pointer"></canvas>
                     <p class="hint" id="rd-info" style="margin:6px 2px 0" aria-live="polite"></p>
+                    <p class="hint" id="rd-drag-note" style="margin:2px">Drag a target, or your own ship, to move it: the numbers, ARPA table, alarms and the Rules tab follow at once. Drop it on another ship, or on land or shallows, and it collides or runs aground. A collided or grounded ship is locked until Reset.</p>
                     <p class="hint" style="margin:2px">Same data as the 3D view. Vector = 6 min of travel over ground (this simulation models course only, so heading = course). Dashed ring = CPA limit. Status symbols: o safe, ! caution/danger, x collision risk, anchor = not making way.</p>
                 </div>
                 <div class="box" id="arpabox"><h2>ARPA targets <span id="ap-sum" class="dimtxt"></span></h2>
@@ -1194,7 +1196,7 @@
                     <div id="snd" class="hint" style="white-space:pre-wrap;margin-top:4px"></div>
                     <div class="row" style="grid-template-columns:1fr;margin-top:6px"><button id="dstb" type="button">Own ship: distress signal on / off</button></div></div>
             </div></div>
-        <div class="dock"><button type="button" id="ptoggle" aria-pressed="true">Hide panel</button><button type="button" id="hbtn" aria-expanded="false" aria-controls="hinttext">? Controls</button></div><div id="hinttext" class="box hintbox" hidden><p class="hint" style="margin:0"><b>Drag anywhere on the sea</b> to rotate and tilt the view (left mouse button or one finger; the Drag does setting in the panel switches this to panning). Right-drag or Shift-drag does the other action. Wheel, or two fingers pinching, zooms; twist two fingers to turn. Double-click (double-tap) a ship to zoom to it or the sea to fly there; W A S D or the Move arrows slide the camera over the ocean in every view. Drag a ship to move it, click your own ship to select it. In the chase view a drag circles your ship, in the bridge view it looks around; the wheel zooms in all views. Keys: Space start / pause, R reset, N day and night, 1 to 3 camera (orbit, chase, bridge), C centre on own ship, H hide the panel.<span id="datanote"></span></p></div>
+        <div class="dock"><button type="button" id="ptoggle" aria-pressed="true">Hide panel</button><button type="button" id="hbtn" aria-expanded="false" aria-controls="hinttext">? Controls</button></div><div id="hinttext" class="box hintbox" hidden><p class="hint" style="margin:0"><b>Drag anywhere on the sea</b> to rotate and tilt the view (left mouse button or one finger; the Drag does setting in the panel switches this to panning). Right-drag or Shift-drag does the other action. Wheel, or two fingers pinching, zooms; twist two fingers to turn. Double-click (double-tap) a ship to zoom to it or the sea to fly there; W A S D or the Move arrows slide the camera over the ocean in every view. Drag any ship, including your own, to move it (a collided or grounded ship is locked until Reset); click a ship to select it. In the chase view a drag circles your ship, in the bridge view it looks around; the wheel zooms in all views. Keys: Space start / pause, R reset, N day and night, 1 to 3 camera (orbit, chase, bridge), C centre on own ship, H hide the panel.<span id="datanote"></span></p></div>
         <div id="err" role="alert" hidden></div>
 
         <script>
@@ -5246,17 +5248,19 @@
                     });
                     mlog(
                         v.n +
-                            (hit.kind === "land" || hit.kind === "structure"
-                                ? " collides with " + hit.name + " and is aground"
-                                : hit.kind === "shoal"
-                                  ? " runs aground on " +
-                                    hit.name +
-                                    " (charted depth " +
-                                    hit.depth +
-                                    " m, draught " +
-                                    draftM(v) +
-                                    " m)"
-                                  : " runs aground on " + hit.name),
+                            (hit.kind === "structure"
+                                ? " allides with " + hit.name + " and is aground"
+                                : hit.kind === "land"
+                                  ? " runs aground on " + hit.name
+                                  : hit.kind === "shoal"
+                                    ? " runs aground on " +
+                                      hit.name +
+                                      " (charted depth " +
+                                      hit.depth +
+                                      " m, draught " +
+                                      draftM(v) +
+                                      " m)"
+                                    : " runs aground on " + hit.name),
                     );
                 }
                 /* A vessel under way that touches land, a structure, a hazard or water too shallow for its draught runs aground at the first
@@ -5266,6 +5270,7 @@
                     const list = all || [own, ...tg];
                     list.forEach((v, i) => {
                         if (fixedOverGround(v)) return;
+                        if (dragHold && dragHold.v === v) return; // carried by hand: judged at the drop
                         const hit = groundHit(v, v.x, v.y);
                         if (!hit) return;
                         let found = hit;
@@ -5785,6 +5790,7 @@
                     for (let i = 0; i < a.length; i++)
                         for (let j = i + 1; j < a.length; j++)
                             if (
+                                !(dragHold && (a[i] === dragHold.v || a[j] === dragHold.v)) &&
                                 (TARGET_TARGET_COLLISIONS ||
                                     a[i] === own ||
                                     a[j] === own) &&
@@ -5807,6 +5813,7 @@
                                 b = all[j];
                             if (!TARGET_TARGET_COLLISIONS && a !== own && b !== own)
                                 continue; // two targets touching is not a collision
+                            if (dragHold && (a === dragHold.v || b === dragHold.v)) continue; // carried by hand: judged at the drop
                             if (
                                 coll.some(
                                     (c) =>
@@ -6328,6 +6335,11 @@
                 }
                 function step(realDt) {
                     if (!own) return;
+                    if (dragHold) {
+                        // release a hold whose drag never reported its end, or whose vessel is gone (Reset / new scenario)
+                        const hv = dragHold.v;
+                        if (nowMs() - dragHold.t > 1500 || (hv !== own && !tg.includes(hv))) dragHold = null;
+                    }
                     const dt = Number.isFinite(realDt)
                         ? Math.max(0, Math.min(0.1, realDt))
                         : 0;
@@ -6712,12 +6724,113 @@
                 }
 
                 /* Dragging a target on the sea (world nm). */
+                /* A vessel carried by hand (radar or 3D drag) passes over other ships and over land on its way: those are not
+                   collisions or groundings. While it is held, hull contact and grounding are not judged for it; when it is let go
+                   (dragEnd) it runs aground if it was dropped on land, a structure, a hazard or shallows, and a drop on top of another
+                   ship is caught by the normal collision check from the next step. dragHold.lx/ly is the last position known to be clear.
+                   A hold that is not refreshed for 1.5 s (a drag that never reported its end) is released by step(). */
+                let dragHold = null;
+                const nowMs = () => (typeof performance !== "undefined" ? performance.now() : Date.now());
+                /* sail v from (x0, y0) towards (x, y) and run it aground at the first contact (ground() logs and locks it) */
+                function runAgroundAlong(v, x0, y0, x, y, hit) {
+                    const dist = Math.hypot(x - x0, y - y0),
+                        m = Math.min(400, Math.max(1, Math.ceil(dist / Math.max(1e-4, hullHalfBeam(v)))));
+                    let px = x0,
+                        py = y0,
+                        found = hit;
+                    for (let k = 1; k <= m; k++) {
+                        const f = k / m,
+                            xx = x0 + (x - x0) * f,
+                            yy = y0 + (y - y0) * f,
+                            h = groundHit(v, xx, yy);
+                        if (h) {
+                            found = h;
+                            break;
+                        }
+                        px = xx;
+                        py = yy;
+                    }
+                    v.x = px;
+                    v.y = py;
+                    ground(v, found);
+                }
+                function dragBegin(ref) {
+                    // ref: -1 = own ship, otherwise the target index
+                    const v = ref === -1 ? own : tg[ref];
+                    if (!v || isDisabled(v)) return false;
+                    dragEnd();
+                    dragHold = { v, lx: v.x, ly: v.y, t: nowMs() };
+                    return true;
+                }
+                function dragEnd() {
+                    const h = dragHold;
+                    dragHold = null;
+                    if (!h) return;
+                    const v = h.v;
+                    if (isDisabled(v) || fixedOverGround(v)) return;
+                    const hit = groundHit(v, v.x, v.y);
+                    if (hit) runAgroundAlong(v, h.lx, h.ly, v.x, v.y, hit);
+                    // dropped on top of another ship: collision, judged now rather than at the next step
+                    checkColl();
+                    if (coll.length) freezeCollided();
+                }
+                /* Put a vessel at (x, y) by hand. Without a hold (a single placement) a position that touches land, a structure, a
+                   hazard or water too shallow for the draught stops the vessel at the first contact on the way there and grounds it. */
+                function dragVessel(v, x, y) {
+                    if (dragHold && dragHold.v === v) {
+                        v.x = x;
+                        v.y = y;
+                        dragHold.t = nowMs();
+                        if (fixedOverGround(v) || !groundHit(v, x, y)) {
+                            dragHold.lx = x;
+                            dragHold.ly = y;
+                        }
+                        return;
+                    }
+                    const x0 = v.x,
+                        y0 = v.y,
+                        hit = fixedOverGround(v) ? null : groundHit(v, x, y);
+                    if (!hit) {
+                        v.x = x;
+                        v.y = y;
+                        return;
+                    }
+                    runAgroundAlong(v, x0, y0, x, y, hit);
+                }
+                /* Returns true when the vessel was moved. A vessel that has collided or is aground cannot be moved by hand
+                   (the same lock as own ship, now for every ship). A manual move is a new geometry: the rule record,
+                   the stand-on observation and the overtaking memory of this vessel are dropped so the Rules tab and every
+                   number are judged afresh from the new position, and the ARPA tracker restarts its history (t.mv). */
                 function moveTarget(i, x, y) {
                     const s = tg[i];
-                    if (s && placeable(s, x, y)) {
-                        s.x = x;
-                        s.y = y;
+                    if (!s || isDisabled(s)) return false;
+                    if (!isFinite(x) || !isFinite(y)) return false;
+                    if (dragHold && dragHold.v === s) dragHold.t = nowMs();
+                    if (s.x !== x || s.y !== y) {
+                        dragVessel(s, x, y);
+                        s.mv = (s.mv | 0) + 1;
+                        ROR.delete(s.n);
+                        OBS.delete(own.n + "|" + s.n);
+                        Array.from(OVT).forEach((k) => {
+                            const q = k.split(">");
+                            if (q[0] === s.n || q[1] === s.n) OVT.delete(k);
+                        });
                     }
+                    return true;
+                }
+                /* Move own ship by hand (radar drag). Every encounter changes, so every rule record is dropped and judged again. */
+                function moveOwn(x, y) {
+                    if (!own || isDisabled(own)) return false;
+                    if (!isFinite(x) || !isFinite(y)) return false;
+                    if (dragHold && dragHold.v === own) dragHold.t = nowMs();
+                    if (own.x !== x || own.y !== y) {
+                        dragVessel(own, x, y);
+                        own.mv = (own.mv | 0) + 1;
+                        ROR.clear();
+                        OBS.clear();
+                        OVT.clear();
+                    }
+                    return true;
                 }
 
                 /* A manual change to a target cancels its automatic manoeuvre and holds the
@@ -6809,6 +6922,9 @@
                     seed,
                     placeTarget,
                     moveTarget,
+                    moveOwn,
+                    beginDrag: dragBegin,
+                    endDrag: dragEnd,
                     addTarget,
                     removeTarget,
                     MAX_TARGETS,
@@ -13039,6 +13155,62 @@ void main(){ float d = length(gl_PointCoord - 0.5); float a = uAlpha * vA * smoo
             })(typeof window !== "undefined" ? window : globalThis);
         </script>
         <script>
+            /* ======== toast.js : one small message pill + the wording for a locked vessel ======== */
+            (function (root) {
+                let el = null,
+                    timer = 0,
+                    last = "";
+                function make() {
+                    if (el) return el;
+                    const st = document.createElement("style");
+                    st.textContent =
+                        "#simtoast{position:fixed;left:50%;bottom:calc(env(safe-area-inset-bottom,0px) + 84px);" +
+                        "transform:translateX(-50%);max-width:min(92vw,460px);padding:8px 14px;border-radius:10px;" +
+                        "background:rgba(20,26,36,.94);color:#f3f6fa;border:1px solid rgba(255,190,70,.7);" +
+                        "font:600 13px/1.35 system-ui,sans-serif;text-align:center;z-index:200;pointer-events:none;" +
+                        "opacity:0;transition:opacity .18s}#simtoast.on{opacity:1}";
+                    document.head.appendChild(st);
+                    el = document.createElement("div");
+                    el.id = "simtoast";
+                    el.setAttribute("role", "status");
+                    el.setAttribute("aria-live", "polite");
+                    document.body.appendChild(el);
+                    return el;
+                }
+                root.SimToast = function (msg, ms) {
+                    try {
+                        if (!msg) return;
+                        const e = make();
+                        if (msg !== last || !e.classList.contains("on")) e.textContent = msg;
+                        last = msg;
+                        e.classList.add("on");
+                        clearTimeout(timer);
+                        timer = setTimeout(() => {
+                            e.classList.remove("on");
+                            last = "";
+                        }, ms || 3200);
+                    } catch (_) {
+                        /* a message must never stop the simulator */
+                    }
+                };
+                /* "T2 is aground - ..." for a collided / aground vessel, "" for a free one */
+                root.SimLockWhy = function (v) {
+                    try {
+                        const S = root.Sim;
+                        if (!S || !v || !S.isDisabled(v)) return "";
+                        const nm = v.n === "Own" ? "Own ship" : v.n;
+                        return (
+                            nm +
+                            (S.condOf(v) === "aground" ? " is aground" : " has collided") +
+                            " - it cannot be moved or ordered until Reset (R)."
+                        );
+                    } catch (_) {
+                        return "";
+                    }
+                };
+            })(window);
+        </script>
+        <script>
             /* ======== input.js ======== */
             /* ===========================================================================
                                                                                  input.js  -  pointer, wheel and keyboard input for the 3D COLREG simulator
@@ -13061,7 +13233,7 @@ void main(){ float d = length(gl_PointCoord - 0.5); float a = uAlpha * vA * smoo
                                                                                      The new position is clamped to the placement limit (distance from own ship
                                                                                      <= settings.range) and written with Sim.moveTarget(i, x, y), which is what the 2D
                                                                                      pointermove did to tg[drag].x / .y.
-                                                                                   - Press on own ship: select own (sel = -1).  Own ship is not draggable.
+                                                                                   - Press on own ship: select own (sel = -1) and drag it like any other ship.  It is locked only after a collision or grounding (until Reset).
                                                                                    - While a ship is held, the orbit camera is switched off (Scene3D.orbit.enabled =
                                                                                      false) and the press never reaches Scene3D's own orbit handler; on release it is
                                                                                      switched back on.  A press on empty sea orbits as before.
@@ -13271,6 +13443,44 @@ void main(){ float d = length(gl_PointCoord - 0.5); float a = uAlpha * vA * smoo
                     if (!hit) return;
                     if (hit.kind === "own") {
                         select(-1);
+                        if (view() === "bridge") return; // you are the camera there: select only
+                        const st0 = getState(),
+                            own0 = st0.own;
+                        const why0 = root.SimLockWhy && root.SimLockWhy(own0);
+                        if (why0) {
+                            // collided / aground: the only case where own ship is locked
+                            if (root.SimToast) root.SimToast(why0);
+                            return;
+                        }
+                        const g0 = seaPoint(e.clientX, e.clientY, hitPt);
+                        if (!g0) return;
+                        const orb0 = S() && S().orbit,
+                            onTarget = !!(orb0 && orb0.focus >= 0);
+                        // camera on own ship: the pointer's sea point is relative to own ship, so use its displacement;
+                        // camera on another ship: the camera is fixed over the sea, so use the pointer's world position
+                        drag = {
+                            id: e.pointerId,
+                            own: true,
+                            i: -1,
+                            moved: false,
+                            sx: e.clientX,
+                            sy: e.clientY,
+                            px: e.clientX,
+                            py: e.clientY,
+                            x0: own0.x,
+                            y0: own0.y,
+                            gx0: onTarget ? own0.x + g0.x : g0.x,
+                            gy0: onTarget ? own0.y - g0.z : -g0.z,
+                            thr: isCoarse(e) ? o.dragThreshold.coarse : o.dragThreshold.fine,
+                        };
+                        if (orb0 && orb0.enabled) {
+                            orb0.enabled = false;
+                            orbitSwitchedOff = true;
+                        }
+                        e.stopPropagation(); // Scene3D's orbit handler must not see this press
+                        try {
+                            canvas.setPointerCapture(e.pointerId);
+                        } catch (_) {}
                         return;
                     }
 
@@ -13279,6 +13489,11 @@ void main(){ float d = length(gl_PointCoord - 0.5); float a = uAlpha * vA * smoo
                     const st = getState(),
                         own = st.own,
                         t = st.targets[hit.index];
+                    if (root.SimLockWhy && root.SimLockWhy(t)) {
+                        // collided / aground: selected, but it cannot be dragged (same lock as own ship)
+                        root.SimToast(root.SimLockWhy(t));
+                        return;
+                    }
                     const g = seaPoint(e.clientX, e.clientY, hitPt);
                     if (!g) return;
                     drag = {
@@ -13319,7 +13534,17 @@ void main(){ float d = length(gl_PointCoord - 0.5); float a = uAlpha * vA * smoo
                                 return;
                             drag.moved = true;
                             setCursor("grabbing");
+                            try {
+                                M().beginDrag(drag.i); // collisions / groundings are judged when it is dropped
+                            } catch (_) {}
                             act("dragstart", { sel: drag.i });
+                        }
+                        if (drag.own) {
+                            drag.px = e.clientX;
+                            drag.py = e.clientY;
+                            applyOwnDrag();
+                            if (!ownPump) ownPump = requestAnimationFrame(ownPumpFrame);
+                            return;
                         }
                         const g = seaPoint(e.clientX, e.clientY, hitPt);
                         if (!g) return;
@@ -13335,20 +13560,66 @@ void main(){ float d = length(gl_PointCoord - 0.5); float a = uAlpha * vA * smoo
                         } // keep inside the placement limit (48 nm)
                         const x = own.x + dx,
                             y = own.y + dy;
+                        drag.lx = x;
+                        drag.ly = y;
                         M().moveTarget(drag.i, x, y);
+                        if (!ownPump) ownPump = requestAnimationFrame(ownPumpFrame);
                         act("drag", { sel: drag.i, x, y });
                         return;
                     }
                     if (e.target !== canvas || down.size || e.pointerType === "touch")
                         return; // hover is mouse / pen only
                     const hit = hitTest(e.clientX, e.clientY, false);
-                    setCursor(!hit ? "" : hit.kind === "target" ? "grab" : "pointer");
+                    setCursor(
+                        !hit
+                            ? ""
+                            : hit.kind === "target"
+                              ? "grab"
+                              : view() === "bridge"
+                                ? "pointer"
+                                : M().ownLocked()
+                                  ? "not-allowed"
+                                  : "grab",
+                    );
+                }
+
+                /* Own ship by hand: it follows the pointer; the simulation clock may keep running while it is held. */
+                let ownPump = 0;
+                function applyOwnDrag() {
+                    if (!drag || !drag.own || !drag.moved) return;
+                    const g = seaPoint(drag.px, drag.py, hitPt);
+                    if (!g) return;
+                    const st = getState(),
+                        own = st.own,
+                        orb = S() && S().orbit,
+                        onTarget = !!(orb && orb.focus >= 0);
+                    const gx = onTarget ? own.x + g.x : g.x,
+                        gy = onTarget ? own.y - g.z : -g.z;
+                    const x = drag.x0 + (gx - drag.gx0),
+                        y = drag.y0 + (gy - drag.gy0);
+                    if (M().moveOwn(x, y) === false) {
+                        endDrag(); // own ship collided or grounded meanwhile: locked
+                        return;
+                    }
+                    act("drag", { sel: -1, x, y });
+                }
+                function ownPumpFrame() {
+                    ownPump = 0;
+                    if (!drag) return;
+                    if (drag.own) applyOwnDrag();
+                    else if (drag.moved && drag.lx !== undefined)
+                        M().moveTarget(drag.i, drag.lx, drag.ly); // keeps the hold alive while the pointer rests over land or ships
+                    if (drag) ownPump = requestAnimationFrame(ownPumpFrame);
                 }
 
                 function endDrag() {
                     if (!drag) return;
                     const d = drag;
                     drag = null;
+                    if (ownPump) {
+                        cancelAnimationFrame(ownPump);
+                        ownPump = 0;
+                    }
                     try {
                         canvas.releasePointerCapture(d.id);
                     } catch (_) {}
@@ -13357,7 +13628,15 @@ void main(){ float d = length(gl_PointCoord - 0.5); float a = uAlpha * vA * smoo
                     if (orbit) orbit.hold = false;
                     orbitSwitchedOff = false;
                     setCursor("");
-                    if (d.moved) act("dragend", { sel: d.i });
+                    if (d.moved) {
+                        try {
+                            M().endDrag();
+                            const t = d.own ? getState().own : getState().targets[d.i],
+                                why = root.SimLockWhy && root.SimLockWhy(t);
+                            if (why && root.SimToast) root.SimToast(why);
+                        } catch (_) {}
+                        act("dragend", { sel: d.i });
+                    }
                 }
 
                 function onUp(e) {
@@ -14110,8 +14389,8 @@ void main(){ float d = length(gl_PointCoord - 0.5); float a = uAlpha * vA * smoo
                     const lockedOwn = Sim.ownLocked(); // collided or aground: no speed / course orders until Reset
                     $("os").disabled = Sim.isStatic(st.own) || lockedOwn; // own speed is forced to 0 when anchored / aground / not making way
                     $("oc").disabled = lockedOwn;
-                    $("tc").disabled = sel < 0 || (sel >= 0 && Sim.isDisabled(s)); // own course and speed use the Own sliders above
-                    $("ts").disabled = sel < 0 || Sim.isStatic(s) || Sim.isDisabled(s);
+                    $("tc").disabled = Sim.isDisabled(s); // own ship included: locked only after a collision or grounding
+                    $("ts").disabled = Sim.isStatic(s) || Sim.isDisabled(s);
                     if (idle($("ts"))) $("ts").value = s.speed;
                     if (idle($("tc"))) $("tc").value = Math.round(s.course);
                 }
@@ -14354,6 +14633,16 @@ void main(){ float d = length(gl_PointCoord - 0.5); float a = uAlpha * vA * smoo
                                     : "") +
                                 " - the exercise continues",
                         );
+                    } else if ((st.groundings || []).length) {
+                        // a vessel ran aground (sailed into, or was dragged onto, land / a structure / shallows)
+                        cls(b, "bad");
+                        txt(
+                            b,
+                            "Aground: " +
+                                Array.from(new Set(st.groundings.map((g) => g.who)))
+                                    .map((n) => (n === "Own" ? "Own ship" : n))
+                                    .join(", "),
+                        );
                     } else if (c.length) {
                         cls(b, "bad");
                         txt(b, "Collision predicted: " + c.map(lab).join(", "));
@@ -14572,10 +14861,18 @@ void main(){ float d = length(gl_PointCoord - 0.5); float a = uAlpha * vA * smoo
                     /* a manual change of the selected target's course or speed overrides its automatic manoeuvre for 10 simulated minutes */
                     $("tc").oninput = () => {
                         if (sel >= 0) Sim.setTargetCourse(sel, +$("tc").value);
+                        else {
+                            Sim.setSettings({ ownCourse: +$("tc").value }); // own ship: same as the Own course slider
+                            syncSliders();
+                        }
                         outputs();
                     };
                     $("ts").oninput = () => {
                         if (sel >= 0) Sim.setTargetSpeed(sel, +$("ts").value);
+                        else {
+                            Sim.setSettings({ ownSpeed: +$("ts").value }); // own ship: same as the Own speed slider
+                            syncSliders();
+                        }
                         outputs();
                     };
 
@@ -14718,6 +15015,7 @@ void main(){ float d = length(gl_PointCoord - 0.5); float a = uAlpha * vA * smoo
                     col = null,
                     colAge = 0,
                     hits = [],
+                    geoF = null, // full geometry of the last frame, for screen -> world (dragging)
                     W = 0,
                     lastInfo = "";
                 const rad = (d) => (d * Math.PI) / 180;
@@ -14799,6 +15097,7 @@ void main(){ float d = length(gl_PointCoord - 0.5); float a = uAlpha * vA * smoo
                         ox = tm.x;
                         oy = tm.y;
                     }
+                    geoF = { cx, cy, k, rot, range, ox, oy };
                     // world offset (nm, x east, y north) -> screen px
                     const P = (x, y) => {
                         const dx = x - ox,
@@ -15342,7 +15641,7 @@ void main(){ float d = length(gl_PointCoord - 0.5); float a = uAlpha * vA * smoo
                         x = e.clientX - b.left,
                         y = e.clientY - b.top;
                     let best = null,
-                        bd = 18;
+                        bd = e.pointerType === "touch" ? 30 : 18; // a finger needs a bigger target than a mouse
                     hits.forEach((h) => {
                         const d = Math.hypot(h[0] - x, h[1] - y);
                         if (d < bd) {
@@ -15352,15 +15651,234 @@ void main(){ float d = length(gl_PointCoord - 0.5); float a = uAlpha * vA * smoo
                     });
                     return best;
                 };
+
+                /* ---- drag a target on the radar --------------------------------------------------------------------------------
+                   The pointer position is turned back into a world position (the inverse of the drawing transform: bearing
+                   rotation, range scale, display centre) and written with Sim.moveTarget, exactly like the 3D view. Nothing is
+                   calculated here, so CPA / TCPA, the ARPA table, banner, alarms and the Rules tab all follow from the simulator. */
+                const dragBox = $r("rd-drag"),
+                    baseCursor = cv.style.cursor;
+                let dragOn = !dragBox || dragBox.checked,
+                    drag = null,
+                    pump = 0;
+                const syncTouch = () => {
+                    cv.style.touchAction = dragOn ? "none" : "";
+                };
+                syncTouch();
+                if (dragBox)
+                    dragBox.addEventListener("change", () => {
+                        dragOn = dragBox.checked;
+                        syncTouch();
+                    });
+                const toast = (m) => root.SimToast && m && root.SimToast(m);
+                const toWorld = (cx0, cy0) => {
+                    if (!geoF) return null;
+                    const b = cv.getBoundingClientRect(),
+                        sx = (cx0 - b.left) * (cv.clientWidth / (b.width || 1)),
+                        sy = (cy0 - b.top) * (cv.clientHeight / (b.height || 1));
+                    let rx = (sx - geoF.cx) / geoF.k,
+                        ry = (geoF.cy - sy) / geoF.k;
+                    const d = Math.hypot(rx, ry);
+                    if (d > geoF.range) {
+                        // keep the ship on the radar disc instead of letting it vanish off the edge
+                        rx *= geoF.range / d;
+                        ry *= geoF.range / d;
+                    }
+                    const c = Math.cos(geoF.rot),
+                        s = Math.sin(geoF.rot);
+                    return { x: geoF.ox + rx * c + ry * s, y: geoF.oy - rx * s + ry * c };
+                };
+                function endDrag() {
+                    if (!drag) return;
+                    cancelAnimationFrame(pump);
+                    try {
+                        cv.releasePointerCapture(drag.id);
+                    } catch (_) {}
+                    const d = drag;
+                    drag = null;
+                    cv.style.cursor = baseCursor;
+                    if (d.moved) {
+                        try {
+                            root.Sim.endDrag(); // now it is judged: dropped on land / shallows it runs aground
+                            const st = root.Sim.getState(),
+                                v = d.own ? st.own : st.targets[d.i];
+                            if (v && root.Sim.isDisabled(v)) toast(root.SimLockWhy && root.SimLockWhy(v));
+                        } catch (_) {}
+                    }
+                }
+                /* own ship on screen (px) from the last frame, for hit-testing the symbol */
+                const ownScreen = () => {
+                    if (!geoF) return null;
+                    const st = root.Sim.getState(),
+                        dx = st.own.x - geoF.ox,
+                        dy = st.own.y - geoF.oy,
+                        c = Math.cos(geoF.rot),
+                        s = Math.sin(geoF.rot);
+                    return [geoF.cx + (dx * c - dy * s) * geoF.k, geoF.cy - (dx * s + dy * c) * geoF.k];
+                };
+                const ownAt = (e) => {
+                    const p = ownScreen();
+                    if (!p) return false;
+                    const b = cv.getBoundingClientRect();
+                    return Math.hypot(p[0] - (e.clientX - b.left), p[1] - (e.clientY - b.top)) < (e.pointerType === "touch" ? 30 : 18);
+                };
+                function applyDrag() {
+                    if (!drag || !drag.moved) return;
+                    const Sim = root.Sim,
+                        st = Sim.getState();
+                    if (drag.own) {
+                        // own ship: the pointer's movement since the press, in nm, using the picture as it was at the press
+                        if (Sim.isDisabled(st.own)) {
+                            toast(root.SimLockWhy && root.SimLockWhy(st.own));
+                            endDrag();
+                            return;
+                        }
+                        const b = cv.getBoundingClientRect(),
+                            sc = cv.clientWidth / (b.width || 1),
+                            rx = ((drag.px - drag.sx) * sc) / drag.k0,
+                            ry = (-(drag.py - drag.sy) * sc) / drag.k0,
+                            c = Math.cos(drag.rot0),
+                            s = Math.sin(drag.rot0);
+                        Sim.moveOwn(drag.x0 + rx * c + ry * s, drag.y0 - rx * s + ry * c);
+                        return;
+                    }
+                    const t = st.targets[drag.i];
+                    if (!t || t.n !== drag.name) {
+                        endDrag(); // the target list changed under the finger
+                        return;
+                    }
+                    if (Sim.isDisabled(t)) {
+                        toast(root.SimLockWhy && root.SimLockWhy(t));
+                        endDrag();
+                        return;
+                    }
+                    const w = toWorld(drag.px, drag.py);
+                    if (!w) return;
+                    let x = w.x + drag.ox,
+                        y = w.y + drag.oy;
+                    const lim = (st.settings && +st.settings.range) || 48, // placement limit from own ship, as in the 3D view
+                        dx = x - st.own.x,
+                        dy = y - st.own.y,
+                        m = Math.hypot(dx, dy);
+                    if (m > lim) {
+                        x = st.own.x + (dx * lim) / m;
+                        y = st.own.y + (dy * lim) / m;
+                    }
+                    if (Sim.moveTarget(drag.i, x, y) === false) {
+                        if (!drag.bad) {
+                            drag.bad = true;
+                            toast(t.n + ": cannot be placed there (land, shallow water or a structure).");
+                        }
+                    } else drag.bad = false;
+                }
+                function pumpFrame() {
+                    if (!drag) return;
+                    applyDrag(); // keeps the ship under the pointer while the simulation is running and the radar moves
+                    if (drag) pump = requestAnimationFrame(pumpFrame);
+                }
                 cv.addEventListener("pointerdown", (e) => {
                     const best = hitAt(e);
-                    if (best === null) return;
+                    if (best === null) {
+                        // no target under the pointer: the own-ship symbol can be dragged (the traffic then slides past it)
+                        if (!ownAt(e) || !geoF) return;
+                        if (root.UI) root.UI.setSel(-1);
+                        if (!dragOn || e.button !== 0 || drag) return;
+                        const own = root.Sim.getState().own,
+                            why = root.SimLockWhy && root.SimLockWhy(own);
+                        if (why) {
+                            toast(why);
+                            return;
+                        }
+                        drag = {
+                            own: true,
+                            id: e.pointerId,
+                            moved: false,
+                            bad: false,
+                            sx: e.clientX,
+                            sy: e.clientY,
+                            px: e.clientX,
+                            py: e.clientY,
+                            x0: own.x,
+                            y0: own.y,
+                            k0: geoF.k,
+                            rot0: geoF.rot,
+                            thr: e.pointerType === "touch" ? 8 : 3,
+                        };
+                        try {
+                            cv.setPointerCapture(e.pointerId);
+                        } catch (_) {}
+                        e.preventDefault();
+                        return;
+                    }
                     if (root.UI) root.UI.setSel(best);
                     const t = root.Sim.getState().targets[best],
                         k = root.Arpa && t ? root.Arpa.TRK.get(t.id) : null;
                     if (root.Arpa && t && (!k || !k.acquired))
                         root.Arpa.acquire(t.id, true); // clicking a target acquires it
+                    if (!t || !dragOn || e.button !== 0 || drag) return;
+                    const why = root.SimLockWhy && root.SimLockWhy(t);
+                    if (why) {
+                        toast(why); // collided / aground: selectable, not movable
+                        return;
+                    }
+                    const w = toWorld(e.clientX, e.clientY);
+                    if (!w) return;
+                    drag = {
+                        id: e.pointerId,
+                        i: best,
+                        name: t.n,
+                        moved: false,
+                        bad: false,
+                        sx: e.clientX,
+                        sy: e.clientY,
+                        px: e.clientX,
+                        py: e.clientY,
+                        ox: t.x - w.x, // ship minus pointer: the ship does not jump to the pointer
+                        oy: t.y - w.y,
+                        thr: e.pointerType === "touch" ? 8 : 3, // a tap selects without nudging the ship
+                    };
+                    try {
+                        cv.setPointerCapture(e.pointerId);
+                    } catch (_) {}
+                    e.preventDefault();
                 });
+                cv.addEventListener("pointermove", (e) => {
+                    if (drag) {
+                        if (e.pointerId !== drag.id) return;
+                        drag.px = e.clientX;
+                        drag.py = e.clientY;
+                        if (!drag.moved) {
+                            if (Math.hypot(e.clientX - drag.sx, e.clientY - drag.sy) < drag.thr)
+                                return;
+                            drag.moved = true;
+                            cv.style.cursor = "grabbing";
+                            root.Sim.beginDrag(drag.own ? -1 : drag.i); // carried over ships and land without colliding or grounding
+                            pump = requestAnimationFrame(pumpFrame);
+                        }
+                        applyDrag();
+                        e.preventDefault();
+                        return;
+                    }
+                    if (e.pointerType === "touch") return; // hover is for mouse / pen
+                    const h = hitAt(e),
+                        t = h === null ? null : root.Sim.getState().targets[h];
+                    if (!t && ownAt(e)) {
+                        cv.style.cursor = root.Sim.ownLocked() ? "not-allowed" : dragOn ? "grab" : baseCursor;
+                        return;
+                    }
+                    cv.style.cursor = !t
+                        ? baseCursor
+                        : root.Sim.isDisabled(t)
+                          ? "not-allowed"
+                          : dragOn
+                            ? "grab"
+                            : baseCursor;
+                });
+                ["pointerup", "pointercancel", "lostpointercapture"].forEach((n) =>
+                    cv.addEventListener(n, (e) => {
+                        if (drag && e.pointerId === drag.id) endDrag();
+                    }),
+                );
                 cv.addEventListener("dblclick", (e) => {
                     const best = hitAt(e),
                         t = best === null ? null : root.Sim.getState().targets[best];
@@ -17450,6 +17968,12 @@ void main(){ float d = length(gl_PointCoord - 0.5); float a = uAlpha * vA * smoo
                     let k = TRK.get(id);
                     if (!k) TRK.set(id, (k = blank(id)));
                     const T = st.simTime;
+                    if (k.mv !== t.mv) {
+                        // the target was moved by hand: its old trail and course / speed estimate no longer describe it
+                        k.mv = t.mv;
+                        k.hist = [];
+                        k.estCourse = k.estSpeed = null;
+                    }
                     if (CFG.acquire === "auto" && !k.acquired && !k.released && detected) {
                         k.acquired = true;
                         k.since = T;
@@ -17662,7 +18186,7 @@ void main(){ float d = length(gl_PointCoord - 0.5); float a = uAlpha * vA * smoo
                         st.targets.length +
                         "|" +
                         st.targets
-                            .map((t) => t.n + t.course + t.speed + t.x.toFixed(4))
+                            .map((t) => t.n + t.course + t.speed + t.x.toFixed(4) + t.y.toFixed(4))
                             .join(",") +
                         "|" +
                         st.own.course +
